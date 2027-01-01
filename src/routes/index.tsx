@@ -1,13 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { ListState, PageTitle, when } from "@/components/AccountParts";
 import { SignIn } from "@/components/SignIn";
+import { Stations } from "@/components/Stations";
+import { Table } from "@/components/Table";
+import { Users } from "@/components/Users";
 import { StaffStatus } from "@/components/StaffStatus";
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/lib/account";
 import {
   adminBookings,
   adminCounts,
+  adminWeekly,
+  chargeReports,
   allClaims,
   decideClaim,
   isAdmin,
@@ -19,12 +24,26 @@ import { ALL_DIRECTORY_STATIONS, maxKw, POWER_TIERS } from "@/lib/demo-data";
 import { pageMeta, stationUrl } from "@/lib/site";
 import { staffOffer, staffUpdate, useStationLive } from "@/lib/station-live";
 
+const TABS = [
+  ["overview", "Overview"],
+  ["users", "Users"],
+  ["stations", "Stations"],
+  ["bookings", "Bookings"],
+  ["owners", "Station owners"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
 export const Route = createFileRoute("/")({
+  validateSearch: (s: Record<string, unknown>): { tab?: Tab } => {
+    const tab = TABS.find(([id]) => id === s["tab"])?.[0];
+    return tab ? { tab } : {};
+  },
   head: () => pageMeta("Admin", "ChargeMate admin."),
   component: AdminPage,
 });
 
 function AdminPage() {
+  const { tab = "overview" } = Route.useSearch();
   const { user } = useAccount();
   const admin = useQuery({
     queryKey: ["is-admin", user?.id],
@@ -37,13 +56,35 @@ function AdminPage() {
       {!user ? (
         <SignIn title="Admin sign-in" text="Use your admin email." />
       ) : admin.data ? (
-        <div className="space-y-12">
-          <Overview />
-          <Claims />
-          <Staffed />
-          <Bookings />
-          <Demand />
-        </div>
+        <>
+          <nav aria-label="Admin sections" className="mb-8 flex flex-wrap gap-2">
+            {TABS.map(([id, label]) => (
+              <Button key={id} asChild size="sm" variant={id === tab ? "default" : "outline"}>
+                <Link to="/" search={{ tab: id }} aria-current={id === tab ? "page" : undefined}>
+                  {label}
+                </Link>
+              </Button>
+            ))}
+          </nav>
+          <div className="space-y-12">
+            {tab === "overview" && (
+              <>
+                <Overview />
+                <Weekly />
+                <Demand />
+              </>
+            )}
+            {tab === "users" && <Users />}
+            {tab === "stations" && (
+              <>
+                <Stations />
+                <Staffed />
+              </>
+            )}
+            {tab === "bookings" && <Bookings />}
+            {tab === "owners" && <Claims />}
+          </div>
+        </>
       ) : (
         <p className="text-sm">
           {admin.isPending
@@ -76,7 +117,47 @@ function Numbers({ items }: { items: [string, number | string][] }) {
   );
 }
 
+function Weekly() {
+  const weeks = useQuery({ queryKey: ["admin-weekly"], queryFn: adminWeekly });
+  return (
+    <section>
+      <h2 className="text-xl font-semibold">Week by week</h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Weeks start on Monday, India time. Deleted accounts and their bookings drop out.
+      </p>
+      <ListState query={weeks} empty="No numbers yet.">
+        <Table
+          head={[
+            "Week of",
+            "New users",
+            "Bookings",
+            "Owner requests",
+            "Riders saying they charged",
+          ]}
+        >
+          {weeks.data?.map((w) => (
+            <tr key={w.week}>
+              <td>
+                {new Date(`${w.week}T00:00`).toLocaleDateString("en-IN", {
+                  day: "numeric",
+                  month: "short",
+                })}
+              </td>
+              {[w.accounts, w.bookings, w.owner_requests, w.charge_reports].map((v, i) => (
+                <td key={i} className="font-mono">
+                  {v}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </Table>
+      </ListState>
+    </section>
+  );
+}
+
 function Overview() {
+  const charged = useQuery({ queryKey: ["charge-reports"], queryFn: chargeReports });
   const counts = useQuery({
     queryKey: ["admin-counts"],
     queryFn: adminCounts,
@@ -97,11 +178,16 @@ function Overview() {
       <Numbers
         items={[
           ["stations listed", ALL_DIRECTORY_STATIONS.length],
-          ["accounts", counts.data?.accounts ?? "…"],
+          ["times riders said they charged", charged.data ?? "…"],
+          ["registered users", counts.data?.accounts ?? "…"],
           ["drivers who saved their details", counts.data?.drivers ?? "…"],
           ["approved station owners", counts.data?.owners ?? "…"],
         ]}
       />
+      <p className="mt-4 text-xs text-muted-foreground">
+        ChargeMate is not connected to the chargers, so it cannot count real charging sessions or
+        payments. Riders choose to say they charged, and most will not.
+      </p>
       <h3 className="mt-6 text-sm font-semibold">Fastest charger at each listed station</h3>
       <Numbers
         items={[
@@ -143,6 +229,9 @@ function Staffed() {
   );
 }
 
+const coming = (now: number) => (b: { arrive_at: string; status: string }) =>
+  Date.parse(b.arrive_at) >= now && b.status !== "cancelled";
+
 const STATUS = {
   waiting: "Waiting for the station",
   ready: "Accepted",
@@ -152,6 +241,7 @@ const STATUS = {
 };
 
 function Bookings() {
+  const now = Date.now();
   const bookings = useQuery({
     queryKey: ["admin-bookings"],
     queryFn: adminBookings,
@@ -164,30 +254,31 @@ function Bookings() {
         The latest 200. You can look, not book. Phone numbers stay with the station.
       </p>
       <ListState query={bookings} empty="No bookings yet.">
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead className="border-y border-border bg-muted text-xs text-muted-foreground">
-              <tr>
-                {["Station", "Arrival", "Car", "Status", "Added by"].map((h) => (
-                  <th key={h} className="px-3 py-3 font-medium">
-                    {h}
-                  </th>
+        {(
+          [
+            ["Coming up", (bookings.data ?? []).filter(coming(now)).reverse()],
+            ["History", (bookings.data ?? []).filter((b) => !coming(now)(b))],
+          ] as const
+        ).map(([title, rows]) => (
+          <div key={title} className="mt-6">
+            <h3 className="font-semibold">
+              {title} <span className="font-normal text-muted-foreground">({rows.length})</span>
+            </h3>
+            {rows.length > 0 && (
+              <Table head={["Station", "Arrival", "Car", "Status", "Added by"]}>
+                {rows.map((b) => (
+                  <tr key={b.id}>
+                    <td>{stationById(b.station_id)?.name ?? b.station_name}</td>
+                    <td>{when(b.arrive_at)}</td>
+                    <td>{b.car || "Not given"}</td>
+                    <td>{STATUS[b.status]}</td>
+                    <td>{b.added_by_station ? "Station" : "Driver"}</td>
+                  </tr>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {bookings.data?.map((b) => (
-                <tr key={b.id} className="border-b border-border">
-                  <td className="px-3 py-3">{stationById(b.station_id)?.name ?? b.station_name}</td>
-                  <td className="px-3 py-3">{when(b.arrive_at)}</td>
-                  <td className="px-3 py-3">{b.car || "Not given"}</td>
-                  <td className="px-3 py-3">{STATUS[b.status]}</td>
-                  <td className="px-3 py-3">{b.added_by_station ? "Station" : "Driver"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </Table>
+            )}
+          </div>
+        ))}
       </ListState>
     </section>
   );
