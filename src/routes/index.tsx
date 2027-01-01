@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ListState, PageTitle, when } from "@/components/AccountParts";
+import { AddOwner } from "@/components/AddOwner";
+import { DeleteAccount } from "@/components/DeleteAccount";
+import { Requests } from "@/components/Requests";
 import { SignIn } from "@/components/SignIn";
 import { Stations } from "@/components/Stations";
 import { Table } from "@/components/Table";
@@ -11,6 +14,7 @@ import { useAccount } from "@/lib/account";
 import {
   adminBookings,
   adminCounts,
+  adminUsers,
   adminWeekly,
   chargeReports,
   allClaims,
@@ -28,6 +32,7 @@ const TABS = [
   ["overview", "Overview"],
   ["users", "Users"],
   ["stations", "Stations"],
+  ["requests", "New stations"],
   ["bookings", "Bookings"],
   ["owners", "Station owners"],
 ] as const;
@@ -81,6 +86,7 @@ function AdminPage() {
                 <Staffed />
               </>
             )}
+            {tab === "requests" && <Requests />}
             {tab === "bookings" && <Bookings />}
             {tab === "owners" && <Claims />}
           </div>
@@ -295,6 +301,7 @@ function Claims() {
     mutationFn: ({ id, approve }: { id: string; approve: boolean }) => decideClaim(id, approve),
     onSettled: () => void client.invalidateQueries({ queryKey: ["all-claims"] }),
   });
+  const users = useQuery({ queryKey: ["admin-users"], queryFn: adminUsers });
   const order = (c: StationClaim) => (c.status === "pending" ? 0 : 1);
   const sorted = [...(claims.data ?? [])].sort((a, b) => order(a) - order(b));
   return (
@@ -303,13 +310,14 @@ function Claims() {
       <p className="mt-1 text-xs text-muted-foreground">
         Call them before you approve. An approved owner speaks for the station to every driver.
       </p>
+      <AddOwner />
       <ListState query={claims} empty="Nobody has asked yet.">
         <ul className="mt-4 space-y-3">
           {sorted.map((c) => (
             <li key={c.id} className="rounded-md border border-border bg-card p-4 text-sm">
               <div className="flex flex-wrap justify-between gap-2">
                 <a href={stationUrl(c.station_id)} className="font-semibold hover:text-moss">
-                  {stationById(c.station_id)?.name ?? `${c.station_name} (not listed)`}
+                  {stationById(c.station_id)?.name ?? c.station_name}
                 </a>
                 <span className="text-xs text-muted-foreground">
                   {c.status}, asked {when(c.created_at)}
@@ -322,7 +330,7 @@ function Claims() {
                 </a>
               </p>
               <p className="mt-1 break-words text-muted-foreground">{c.proof}</p>
-              <div className="mt-3 flex gap-2">
+              <div className="mt-3 flex flex-wrap gap-2">
                 {c.status !== "approved" && (
                   <Button
                     size="sm"
@@ -340,9 +348,14 @@ function Claims() {
                     disabled={decide.isPending}
                     onClick={() => decide.mutate({ id: c.id, approve: false })}
                   >
-                    {c.status === "approved" ? "Take access away" : "Reject"}
+                    {c.status === "approved" ? "Remove as owner" : "Reject"}
                   </Button>
                 )}
+                {users.data
+                  ?.filter((u) => u.id === c.user_id && !u.is_admin)
+                  .map((u) => (
+                    <DeleteAccount key={u.id} id={u.id} email={u.email} />
+                  ))}
               </div>
             </li>
           ))}

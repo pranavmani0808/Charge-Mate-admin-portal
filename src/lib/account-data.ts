@@ -98,6 +98,8 @@ export const decideClaim = async (id: string, approve: boolean) => {
 };
 
 export interface AdminUser {
+  id: string;
+  confirmed: boolean;
   email: string;
   joined: string;
   last_sign_in: string | null;
@@ -126,4 +128,55 @@ export const chargeReports = async () => {
     .in("status", ["worked_great", "slow_charging"]);
   check({ data: null, error });
   return count ?? 0;
+};
+
+export interface Submission {
+  id: string;
+  created_at: string;
+  user_id: string;
+  station_name: string;
+  address: string;
+  town: string;
+  lat: number;
+  lng: number;
+  connectors: { type: string; kw: number; count: number }[];
+  price_per_kwh: number | null;
+  contact_name: string;
+  phone: string;
+  photos: string[];
+  status: "pending" | "approved" | "rejected";
+  admin_note: string;
+}
+export const allSubmissions = async () =>
+  check(
+    await db()
+      .from("station_submissions")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200),
+  ) as Submission[];
+
+export const decideSubmission = async (submission: string, approve: boolean, note = "") => {
+  check(await db().rpc("decide_submission", { submission, approve, note }));
+};
+
+export const photoUrl = (path: string) =>
+  db().storage.from("station-photos").getPublicUrl(path).data.publicUrl;
+
+/** Deletes the account and everything saved under it, photos included. */
+export async function deleteAccount(id: string) {
+  check(await db().rpc("admin_delete_user", { target: id }));
+  const bucket = db().storage.from("station-photos");
+  const { data } = await bucket.list(id, { limit: 100 });
+  if (data?.length) await bucket.remove(data.map((f) => `${id}/${f.name}`));
+}
+
+export const addOwner = async (owner: {
+  owner_email: string;
+  station: string;
+  station_title: string;
+  contact: string;
+  contact_phone: string;
+}) => {
+  check(await db().rpc("admin_add_owner", owner));
 };
