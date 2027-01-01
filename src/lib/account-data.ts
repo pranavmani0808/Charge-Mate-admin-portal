@@ -52,6 +52,7 @@ export interface StationClaim {
   phone: string;
   proof: string;
   status: "pending" | "approved" | "rejected";
+  decided_at: string | null;
 }
 
 export interface StationNumbers {
@@ -94,4 +95,35 @@ export const adminBookings = async () => check(await db().rpc("admin_bookings"))
 
 export const decideClaim = async (id: string, approve: boolean) => {
   check(await db().rpc("decide_claim", { claim: id, approve }));
+};
+
+export interface AdminUser {
+  email: string;
+  joined: string;
+  last_sign_in: string | null;
+  car: string | null;
+  range_km: number | null;
+  is_owner: boolean;
+  is_admin: boolean;
+  bookings: number;
+}
+export const adminUsers = async () => check(await db().rpc("admin_users")) as AdminUser[];
+
+export interface AdminWeek {
+  week: string;
+  accounts: number;
+  bookings: number;
+  owner_requests: number;
+  charge_reports: number;
+}
+export const adminWeekly = async () => check(await db().rpc("admin_weekly")) as AdminWeek[];
+
+/** Check-ins where a rider said they charged. Riders choose to send these; most do not. */
+export const chargeReports = async () => {
+  const { count, error } = await db()
+    .from("rider_checkins")
+    .select("id", { count: "exact", head: true })
+    .in("status", ["worked_great", "slow_charging"]);
+  check({ data: null, error });
+  return count ?? 0;
 };
